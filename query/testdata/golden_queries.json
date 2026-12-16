@@ -1,0 +1,26 @@
+[
+  {
+    "name": "fields_include_q_sort_count",
+    "url": "/?fields=id&fields=author.email&include=replies.author&q=name='Rahul'&sort=-created_at&limit=25&offset=5&count=true",
+    "limit": 25,
+    "offset": 5,
+    "count": true,
+    "fields_mode": true,
+    "select": ["id"],
+    "includes": ["author", "replies"],
+    "sort": ["-created_at"],
+    "filter": "name = Rahul"
+  },
+  {
+    "name": "repeated_root_filter_in",
+    "url": "/?id=one&id=two",
+    "limit": 50,
+    "offset": 0,
+    "count": false,
+    "fields_mode": false,
+    "select": [],
+    "includes": [],
+    "sort": [],
+    "filter": "id IN [one two]"
+  }
+]

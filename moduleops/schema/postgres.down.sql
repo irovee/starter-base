@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS module_purge_steps;
+DROP TABLE IF EXISTS module_purge_runs;
+DROP TABLE IF EXISTS event_inbox;
+DROP TABLE IF EXISTS event_dead_letters;
+DROP TABLE IF EXISTS outbox_terminal_failures;
+DROP TABLE IF EXISTS event_outbox;
+DROP TABLE IF EXISTS job_runs;
+DROP TABLE IF EXISTS scheduled_jobs;
+DROP TABLE IF EXISTS module_setting_versions;
+DROP TABLE IF EXISTS module_settings;

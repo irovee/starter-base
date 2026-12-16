@@ -1,0 +1,2 @@
+ALTER TABLE IF EXISTS event_outbox
+    ALTER COLUMN tenant_id DROP NOT NULL;
