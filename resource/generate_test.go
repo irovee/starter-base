@@ -224,3 +224,117 @@ func TestReservedWordQuoting(t *testing.T) {
 		t.Fatalf("reserved select = %q", got)
 	}
 }
+
+func TestGenerateAPIExtensionComposesHooksAndRouteMiddleware(t *testing.T) {
+	ext := resource.APIExtension{
+		StdExtraImports:    []string{`"strings"`},
+		ExtraImportsBefore: []string{`aliased "example.com/custom"`},
+		ExtraImportsAfter:  []string{`"example.com/after"`},
+		HandlerBlock:       "// Handler is module-specific.\ntype Handler struct {\n\tstore *store.Store\n}\n\n// New returns the handler.\nfunc New(s *store.Store) *Handler { return &Handler{store: s} }",
+		RoutesCommentExtra: []string{"// reminder: generatedListRoutePermissions must map every list path."},
+		BeforeRouteMounts:  "prepareRouteHooks()",
+		RouteReplacements:  map[string]string{"/v1/templates": "// /v1/templates is mounted by the custom hook.\n// route guard test reminder"},
+		AfterRoutes:        "h.mountCustomRoutes(mux)",
+		RouteReturnBlock:   "return h.outerMiddleware()(mux)",
+		ExtraTopLevelCode:  "func (h *Handler) mountCustomRoutes(mux *http.ServeMux) {}\n\nfunc (h *Handler) outerMiddleware() func(http.Handler) http.Handler { return func(next http.Handler) http.Handler { return next } }",
+	}
+	src, err := resource.GenerateAPIWithStoreExtension("authlike", []metadata.ResourceDefinition{templateDef(), contactDef()}, "example.com/modules/authlike/store", ext)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	for _, want := range []string{
+		`"strings"`,
+		`aliased "example.com/custom"`,
+		`"example.com/after"`,
+		"// Handler is module-specific.",
+		"// reminder: generatedListRoutePermissions must map every list path.",
+		`mux.HandleFunc("/v1/contacts", h.listContacts)`,
+		"// /v1/templates is mounted by the custom hook.",
+		"// route guard test reminder",
+		"h.mountCustomRoutes(mux)",
+		"return h.outerMiddleware()(mux)",
+		"func (h *Handler) mountCustomRoutes(mux *http.ServeMux) {}",
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("extended api missing %q:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, `mux.HandleFunc("/v1/templates", h.listTemplates)`) {
+		t.Fatalf("replaced route must not also emit stock registration:\n%s", src)
+	}
+	order := []string{
+		`mux.Handle("/v1/swagger/doc.json", h.SwaggerHandler())`,
+		"prepareRouteHooks()",
+		`mux.HandleFunc("/v1/contacts", h.listContacts)`,
+		"// /v1/templates is mounted by the custom hook.",
+		"h.mountCustomRoutes(mux)",
+		"return h.outerMiddleware()(mux)",
+	}
+	last := -1
+	for _, needle := range order {
+		idx := strings.Index(src, needle)
+		if idx <= last {
+			t.Fatalf("hook order wrong for %q:\n%s", needle, src)
+		}
+		last = idx
+	}
+	if strings.Contains(src, "return mux") {
+		t.Fatalf("stock return mux must be replaced by middleware composition:\n%s", src)
+	}
+
+	// Unknown replacement paths fail closed instead of being silently ignored.
+	bad := ext
+	bad.RouteReplacements = map[string]string{"/v1/nope": "// nope"}
+	if _, err := resource.GenerateAPIWithStoreExtension("authlike", []metadata.ResourceDefinition{templateDef()}, "example.com/store", bad); err == nil {
+		t.Fatal("unknown route replacement path must fail")
+	}
+}
+
+func TestGenerateAPIWithZeroExtensionKeepsStockTemplateByteIdentical(t *testing.T) {
+	defs := []metadata.ResourceDefinition{templateDef(), contactDef()}
+	stock, err := resource.GenerateAPI("notification", defs)
+	if err != nil {
+		t.Fatalf("stock generate: %v", err)
+	}
+	extended, err := resource.GenerateAPIWithStoreExtension("notification", defs, "github.com/irovee/irovee/modules/notification/store", resource.APIExtension{})
+	if err != nil {
+		t.Fatalf("extended generate: %v", err)
+	}
+	if stock != extended {
+		t.Fatalf("zero API extension changed stock output:\n--- stock ---\n%s\n--- extended ---\n%s", stock, extended)
+	}
+	if !strings.Contains(stock, "\treturn mux\n}\n\n") {
+		t.Fatalf("stock Routes must keep stable return mux composition point:\n%s", stock)
+	}
+}
+
+func TestGenerateModuleExtensionPreservesDefaultAndSupportsCustomWiring(t *testing.T) {
+	defs := []metadata.ResourceDefinition{templateDef()}
+	stock, err := resource.GenerateModule("notification", defs)
+	if err != nil {
+		t.Fatalf("stock module: %v", err)
+	}
+	extended, err := resource.GenerateModuleWithExtension("notification", defs, resource.ModuleExtension{})
+	if err != nil {
+		t.Fatalf("extended module: %v", err)
+	}
+	if stock != extended {
+		t.Fatalf("zero module extension changed stock output:\n--- stock ---\n%s\n--- extended ---\n%s", stock, extended)
+	}
+	custom, err := resource.GenerateModuleWithExtension("authlike", defs, resource.ModuleExtension{
+		StdExtraImports: []string{`"fmt"`},
+		NewAfterDDL:     "cfg, err := loadConfig()\nif err != nil {\n\treturn nil, fmt.Errorf(\"config: %w\", err)\n}\ns := store.New(pool)\nreturn &Module{store: s, api: api.NewWithConfig(s, cfg)}, nil",
+	})
+	if err != nil {
+		t.Fatalf("custom module: %v", err)
+	}
+	for _, want := range []string{
+		`"fmt"`,
+		"cfg, err := loadConfig()",
+		"return &Module{store: s, api: api.NewWithConfig(s, cfg)}, nil",
+	} {
+		if !strings.Contains(custom, want) {
+			t.Fatalf("custom module missing %q:\n%s", want, custom)
+		}
+	}
+}
